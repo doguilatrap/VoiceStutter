@@ -1,4 +1,6 @@
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
 
 // Voice Stutter - effetto stutter sincronizzato al tempo di FL Studio.
 // Quando "Stutter" e' attivo, l'ultima porzione di audio (1/4, 1/8, 1/16 o 1/32)
@@ -7,6 +9,8 @@
 class VoiceStutterProcessor : public juce::AudioProcessor
 {
 public:
+    juce::AudioProcessorValueTreeState apvts;
+
     VoiceStutterProcessor()
         : AudioProcessor(BusesProperties()
               .withInput("Input", juce::AudioChannelSet::stereo(), true)
@@ -162,13 +166,10 @@ public:
     }
 
     //==============================================================================
-    juce::AudioProcessorEditor* createEditor() override
-    {
-        return new juce::GenericAudioProcessorEditor(*this);
-    }
+    juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return "Voice Stutter"; }
+    const juce::String getName() const override { return "VoiceDoguiStutter"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -212,8 +213,6 @@ private:
         return layout;
     }
 
-    juce::AudioProcessorValueTreeState apvts;
-
     double sr = 44100.0;
     int ringSize = 0, writePos = 0, readPos = 0, frozenLen = 0;
     bool wasActive = false, recording = false;
@@ -223,6 +222,228 @@ private:
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VoiceStutterProcessor)
 };
+
+
+//==============================================================================
+// INTERFACCIA GRAFICA COLORATA
+//==============================================================================
+class VoiceStutterEditor : public juce::AudioProcessorEditor, private juce::Timer
+{
+public:
+    explicit VoiceStutterEditor(VoiceStutterProcessor& p)
+        : AudioProcessorEditor(&p), proc(p)
+    {
+        setSize(480, 600);
+        setResizable(false, false);
+        startTimerHz(30);
+    }
+
+    ~VoiceStutterEditor() override { stopTimer(); }
+
+    void resized() override
+    {
+        bigC = { 240.0f, 215.0f };
+        bigR = 90.0f;
+
+        for (int i = 0; i < 4; ++i)
+            pads[i] = juce::Rectangle<float>(30.0f + i * 108.0f, 350.0f, 96.0f, 56.0f);
+
+        pillL = juce::Rectangle<float>(100.0f, 450.0f, 140.0f, 44.0f);
+        pillR = juce::Rectangle<float>(240.0f, 450.0f, 140.0f, 44.0f);
+        mixBar = juce::Rectangle<float>(40.0f, 535.0f, 400.0f, 32.0f);
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        const bool on = getVal("active") > 0.5f;
+        const int div = (int)std::round(getVal("division"));
+        const int mode = (int)std::round(getVal("mode"));
+        const float mix = getVal("mix");
+
+        // Sfondo sfumato viola -> rosa -> arancio
+        juce::ColourGradient bg(juce::Colour(0xff2a0845), 0.0f, 0.0f,
+                                juce::Colour(0xffff6a3d), (float)getWidth(), (float)getHeight(), false);
+        bg.addColour(0.5, juce::Colour(0xffb0227a));
+        g.setGradientFill(bg);
+        g.fillRect(getLocalBounds());
+
+        // Titolo
+        g.setColour(juce::Colours::white);
+        g.setFont(makeFont(32.0f, true));
+        g.drawText("VoiceDoguiStutter", juce::Rectangle<float>(0.0f, 18.0f, 480.0f, 42.0f),
+                   juce::Justification::centred, false);
+        g.setColour(juce::Colours::white.withAlpha(0.7f));
+        g.setFont(makeFont(14.0f, false));
+        g.drawText("stutter per la voce", juce::Rectangle<float>(0.0f, 58.0f, 480.0f, 20.0f),
+                   juce::Justification::centred, false);
+
+        // ---- Pulsante grande STUTTER ----
+        const float pulse = 0.5f + 0.5f * std::sin(phase);
+        if (on)
+        {
+            for (int i = 4; i >= 1; --i)
+            {
+                const float rr = bigR + i * 9.0f + pulse * 8.0f;
+                g.setColour(juce::Colour(0xffffe14d).withAlpha(0.06f * (float)(5 - i)));
+                g.fillEllipse(bigC.x - rr, bigC.y - rr, rr * 2.0f, rr * 2.0f);
+            }
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffffee58), bigC.x, bigC.y,
+                                                   juce::Colour(0xffff4081), bigC.x + bigR, bigC.y, true));
+        }
+        else
+        {
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff5a3590), bigC.x, bigC.y,
+                                                   juce::Colour(0xff1d0b3a), bigC.x + bigR, bigC.y, true));
+        }
+        g.fillEllipse(bigC.x - bigR, bigC.y - bigR, bigR * 2.0f, bigR * 2.0f);
+        g.setColour(juce::Colours::white.withAlpha(0.85f));
+        g.drawEllipse(bigC.x - bigR, bigC.y - bigR, bigR * 2.0f, bigR * 2.0f, 4.0f);
+
+        g.setColour(on ? juce::Colour(0xff2a0845) : juce::Colours::white);
+        g.setFont(makeFont(28.0f, true));
+        g.drawText("STUTTER", juce::Rectangle<float>(bigC.x - 80.0f, bigC.y - 28.0f, 160.0f, 34.0f),
+                   juce::Justification::centred, false);
+        g.setFont(makeFont(18.0f, true));
+        g.drawText(on ? "ACCESO" : "SPENTO", juce::Rectangle<float>(bigC.x - 80.0f, bigC.y + 8.0f, 160.0f, 24.0f),
+                   juce::Justification::centred, false);
+
+        // ---- Divisione ----
+        drawLabel(g, "VELOCITA'", 326.0f);
+        static const char* names[4] = { "1/4", "1/8", "1/16", "1/32" };
+        static const juce::uint32 cols[4] = { 0xff00e5ff, 0xff69f0ae, 0xffffea00, 0xffff6e40 };
+        for (int i = 0; i < 4; ++i)
+        {
+            const bool sel = (i == div);
+            const juce::Colour c(cols[i]);
+            if (sel)
+            {
+                g.setColour(c);
+                g.fillRoundedRectangle(pads[i], 14.0f);
+                g.setColour(juce::Colour(0xff2a0845));
+            }
+            else
+            {
+                g.setColour(juce::Colours::black.withAlpha(0.3f));
+                g.fillRoundedRectangle(pads[i], 14.0f);
+                g.setColour(c);
+                g.drawRoundedRectangle(pads[i], 14.0f, 2.5f);
+            }
+            g.setFont(makeFont(22.0f, true));
+            g.drawText(names[i], pads[i], juce::Justification::centred, false);
+        }
+
+        // ---- Cattura: Primo / Ultimo ----
+        drawLabel(g, "COSA RIPETERE", 426.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.3f));
+        g.fillRoundedRectangle(juce::Rectangle<float>(100.0f, 450.0f, 280.0f, 44.0f), 22.0f);
+        const juce::Rectangle<float> selRect = (mode == 1) ? pillL : pillR;
+        g.setColour(juce::Colour(0xffff4081));
+        g.fillRoundedRectangle(selRect.reduced(3.0f), 19.0f);
+        g.setFont(makeFont(17.0f, true));
+        g.setColour(juce::Colours::white);
+        g.drawText("PRIMO PEZZO", pillL, juce::Justification::centred, false);
+        g.drawText("ULTIMO PEZZO", pillR, juce::Justification::centred, false);
+
+        // ---- Mix ----
+        drawLabel(g, "QUANTO EFFETTO", 511.0f);
+        g.setColour(juce::Colours::black.withAlpha(0.3f));
+        g.fillRoundedRectangle(mixBar, 16.0f);
+        auto fill = mixBar.withWidth(juce::jmax(32.0f, mixBar.getWidth() * mix));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff00e5ff), fill.getX(), 0.0f,
+                                               juce::Colour(0xffffea00), mixBar.getRight(), 0.0f, false));
+        g.fillRoundedRectangle(fill, 16.0f);
+        g.setColour(juce::Colour(0xff2a0845));
+        g.setFont(makeFont(16.0f, true));
+        g.drawText(juce::String((int)std::round(mix * 100.0f)) + "%", mixBar,
+                   juce::Justification::centred, false);
+    }
+
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        const auto pt = e.position;
+
+        if (pt.getDistanceFrom(bigC) <= bigR)
+        {
+            setVal("active", getVal("active") > 0.5f ? 0.0f : 1.0f);
+            return;
+        }
+        for (int i = 0; i < 4; ++i)
+            if (pads[i].contains(pt)) { setVal("division", (float)i); return; }
+
+        if (pillL.contains(pt)) { setVal("mode", 1.0f); return; }
+        if (pillR.contains(pt)) { setVal("mode", 0.0f); return; }
+
+        if (mixBar.expanded(0.0f, 10.0f).contains(pt))
+        {
+            draggingMix = true;
+            updateMix(pt.x);
+        }
+    }
+
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (draggingMix) updateMix(e.position.x);
+    }
+
+    void mouseUp(const juce::MouseEvent&) override { draggingMix = false; }
+
+private:
+    static juce::Font makeFont(float h, bool bold)
+    {
+        return juce::Font(juce::FontOptions(h, bold ? juce::Font::bold : juce::Font::plain));
+    }
+
+    void drawLabel(juce::Graphics& g, const juce::String& text, float y)
+    {
+        g.setColour(juce::Colours::white.withAlpha(0.75f));
+        g.setFont(makeFont(13.0f, true));
+        g.drawText(text, juce::Rectangle<float>(0.0f, y, 480.0f, 20.0f),
+                   juce::Justification::centred, false);
+    }
+
+    float getVal(const char* id) const
+    {
+        if (auto* prm = proc.apvts.getParameter(id))
+            return prm->convertFrom0to1(prm->getValue());
+        return 0.0f;
+    }
+
+    void setVal(const char* id, float v)
+    {
+        if (auto* prm = proc.apvts.getParameter(id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost(prm->convertTo0to1(v));
+            prm->endChangeGesture();
+        }
+    }
+
+    void updateMix(float x)
+    {
+        const float v = juce::jlimit(0.0f, 1.0f, (x - mixBar.getX()) / mixBar.getWidth());
+        setVal("mix", v);
+    }
+
+    void timerCallback() override
+    {
+        phase += 0.2f;
+        repaint();
+    }
+
+    VoiceStutterProcessor& proc;
+    juce::Point<float> bigC { 240.0f, 215.0f };
+    float bigR = 90.0f;
+    juce::Rectangle<float> pads[4], pillL, pillR, mixBar;
+    float phase = 0.0f;
+    bool draggingMix = false;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(VoiceStutterEditor)
+};
+
+juce::AudioProcessorEditor* VoiceStutterProcessor::createEditor()
+{
+    return new VoiceStutterEditor(*this);
+}
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
