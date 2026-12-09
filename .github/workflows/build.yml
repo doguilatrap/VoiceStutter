@@ -1,0 +1,20 @@
+name: Build Voice Stutter
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release
+      - name: Upload plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceStutter-VST3-Windows
+          path: build/VoiceStutter_artefacts/Release/VST3/
